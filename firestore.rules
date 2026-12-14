@@ -1,0 +1,46 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isTahli() {
+      return signedIn()
+        && request.auth.token.firebase.sign_in_provider == 'password'
+        && request.auth.token.email == 'tahli@secretsanta.app';
+    }
+    function group(groupId) {
+      return get(/databases/$(database)/documents/groups/$(groupId));
+    }
+    function isAdmin(groupId) {
+      return signedIn() && group(groupId).data.adminUid == request.auth.uid;
+    }
+
+    match /groups/{groupId} {
+      allow get: if signedIn();
+      allow list: if isTahli() && resource.data.adminUid == request.auth.uid;
+      allow create: if isTahli()
+        && request.resource.data.adminUid == request.auth.uid
+        && request.resource.data.ready == false;
+      allow update, delete: if isAdmin(groupId);
+
+      match /participants/{participantId} {
+        allow read: if signedIn();
+        allow create, delete: if isAdmin(groupId) && group(groupId).data.ready == false;
+        allow update: if isAdmin(groupId) || (
+          signedIn()
+          && group(groupId).data.ready == true
+          && resource.data.claimedBy == null
+          && request.resource.data.claimedBy == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimedBy'])
+        );
+      }
+
+      match /draws/{participantId} {
+        allow create, update, delete: if isAdmin(groupId);
+        allow read: if isAdmin(groupId) || (
+          signedIn()
+          && get(/databases/$(database)/documents/groups/$(groupId)/participants/$(participantId)).data.claimedBy == request.auth.uid
+        );
+      }
+    }
+  }
+}
